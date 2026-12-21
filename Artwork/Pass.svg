@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 112" width="500" height="112">
+  <title>Borepath mountain pass</title>
+  <style>
+    svg {
+      --zenith: #acd4ff; --haze: #ecf4ff; --mist: #f5f8ff; --sun: #fff9d9;
+      --cloud: #fff; --ridge: #b4cafa; --ridge2: #889fed; --snow: #f2f7ff;
+      --hill: #637fdf; --shade: #3a57bb; --near: #3453bd; --pine: #173d8d;
+      --portal: #fcfcff; --edge: #b5d7ff; --sky-opacity: .8; --stars: 0;
+    }
+    @media (prefers-color-scheme:dark) {
+      svg {
+        --zenith: #121a43; --haze: #5965ae; --mist: #202333; --sun: #f1f6ff;
+        --cloud: #747fc2; --ridge: #485593; --ridge2: #32427c; --snow: #96a9e1;
+        --hill: #253b78; --shade: #101c49; --near: #192c61; --pine: #0b1538;
+        --portal: #dde6ff; --edge: #8197da; --sky-opacity: .45; --stars: 1;
+      }
+    }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="var(--zenith)"/><stop offset=".8" stop-color="var(--haze)"/>
+    </linearGradient>
+    <linearGradient id="mist">
+      <stop stop-color="var(--mist)"/><stop offset=".25" stop-color="var(--mist)" stop-opacity=".97"/>
+      <stop offset=".45" stop-color="var(--mist)" stop-opacity=".69"/>
+      <stop offset=".68" stop-color="var(--mist)" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="var(--sun)"/><stop offset="1" stop-color="var(--sun)" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rock" x1=".1" y1=".1" x2=".96" y2=".76">
+      <stop stop-color="var(--hill)"/><stop offset="1" stop-color="var(--shade)"/>
+    </linearGradient>
+    <linearGradient id="arch" x1=".15" x2="1" y2=".66">
+      <stop stop-color="var(--portal)"/><stop offset="1" stop-color="var(--edge)"/>
+    </linearGradient>
+    <linearGradient id="bore" x2="0" y2="1">
+      <stop stop-color="#101b4b"/><stop offset=".66" stop-color="#10286b"/><stop offset="1" stop-color="#1465b2"/>
+    </linearGradient>
+    <linearGradient id="trail" x1="0" x2=".85" y1="1" y2=".1">
+      <stop stop-color="#33d7f3"/><stop offset=".66" stop-color="#75ffe1"/><stop offset="1" stop-color="#37e2dc"/>
+    </linearGradient>
+    <g id="pine" fill="var(--pine)">
+      <path d="M0 0l1.5-13-6 2 5-10-4 1 4-9-2.5 1L2-42 6-28l-2.5-1 4 9-4-1 5 10-6-2L4 0Z"/>
+    </g>
+    <path id="grove" fill="var(--shade)" d="M0 0l2-6 2 3 1-9 3 8 3-12 3 10 2-6 3 7 2-11 3 8 3-12 4 14 1-7 4 8 3-15 3 12 3-5 3 8 2-8 4 11 3-13 4 9 1-4 4 9V4H0Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h500v112H0z"/>
+  <circle fill="url(#glow)" opacity=".67" cx="350" cy="38" r="45"/>
+  <circle fill="var(--sun)" cx="350" cy="38" r="14.5"/>
+  <g fill="var(--cloud)" opacity="var(--sky-opacity)">
+    <path d="M226 35c11-1 16-2 21-5s14-4 19-2c11-16 29-13 37 0q4-2 13 3l25 4Z" opacity=".74"/>
+    <path d="M358 41q26-1 34-4c15-13 27-10 39-3l18 2 28 7Z" opacity=".52"/>
+    <path d="M205 48l45-3 20 3zm154-27 17-2 22 2z"/>
+  </g>
+  <path stroke="white" stroke-linecap="round" stroke-width="1.8" opacity="var(--stars)" d="M263 12h.1m41-2h.1m13 12h.1m61-10h.1m25 12h.1m24-11h.1m46 9h.1m-33 9h.1"/>
+  <g stroke="var(--shade)" stroke-linecap="round" fill="none" opacity=".72">
+    <path d="M296 38q3 0 5 3 2-4 5-4m4-9q3 0 4 2 1-3 4-3m-3 14 3 1 3-2"/>
+  </g>
+  <path fill="var(--ridge)" d="M120 90q66-10 108-28l16-4 13-9 28 17 34-16 23 11 40-17 17 6 30-14 71 24v52H120Z"/>
+  <path fill="var(--ridge2)" d="M188 105l48-28 19-8 22-17 14-8 28 21 10 2 24 13 41-11 54-23 52-16v82H188Z"/>
+  <path fill="var(--snow)" d="M269 59l8-7 14-8 20 15-12-4-1 5-8-7-3 3-3-2Z"/>
+  <path fill="var(--hill)" opacity=".75" d="M291 44l28 21 10 2 24 13-15 8-43-27 4 1-8-9z"/>
+  <path fill="var(--hill)" d="M143 111q31-5 79-28 20-10 51-7c32 2 50 18 82 11l33 25H143Z"/>
+  <path fill="url(#rock)" d="M264 112Q346 79 380 60q32-24 64-13 20 7 56-28v93Z"/>
+  <path fill="var(--near)" d="M290 112q54-4 85-34t80-22q22-3 45-28v84Z"/>
+  <use href="#grove" transform="translate(282 99) rotate(-4) scale(.6)"/>
+  <use href="#grove" transform="translate(328 95) rotate(-15) scale(.8)"/>
+  <use href="#grove" transform="translate(436 70) rotate(-10) scale(1.2)"/>
+  <path fill="var(--shade)" d="M218 112q46-22 89-16c43 6 74-28 105-26q51-1 88-23v65Z"/>
+  <use href="#pine" transform="translate(354 100) scale(.7)"/>
+  <use href="#pine" transform="translate(365 104) scale(1.05)"/>
+  <use href="#pine" transform="translate(376 97) scale(.8)"/>
+  <use href="#pine" transform="translate(463 101) scale(1.42)"/>
+  <use href="#pine" transform="translate(451 97) scale(.94)"/>
+  <use href="#pine" transform="translate(442 100) scale(.6)"/>
+  <use href="#pine" transform="translate(480 96) scale(1.8)"/>
+  <use href="#pine" transform="translate(492 106) scale(1.3)"/>
+  <path fill="var(--pine)" d="M180 112q51-16 128-5 27-8 56-13l47-3q41 2 89-15v36Z"/>
+  <path fill="#18275d" opacity=".7" d="M389 95V79a29 29 0 0 1 58 0v14Z"/>
+  <path fill="var(--edge)" d="M386 95V79a28 28 0 0 1 56 0v15l-5 1Z"/>
+  <path fill="url(#arch)" d="M382 95V79a28 28 0 0 1 56 0v16Z"/>
+  <path fill="var(--portal)" d="M382 95V79a28 28 0 0 1 56 0 28 27 0 0 0-55 0v16Z"/>
+  <path fill="#778bc8" d="M389 95V79a21 21 0 0 1 42 0v16Z"/>
+  <path fill="url(#bore)" d="M392 95V80a19.5 20 0 0 1 39 0v15Z"/>
+  <path fill="url(#trail)" d="M407 83c25 2 19 11-6 15-13 2-27 6-30 14h-55c9-9 54-13 76-16 26-4 34-9 15-13Z"/>
+  <path fill="white" opacity=".67" d="M410 84c16 4 2 10-20 13-19 3-59 8-68 15h-4c11-8 49-12 73-16 19-3 35-8 19-12Z"/>
+  <path fill="url(#mist)" d="M0 0h500v112H0z"/>
+</svg>

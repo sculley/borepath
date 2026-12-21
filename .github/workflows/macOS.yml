@@ -1,0 +1,70 @@
+name: macOS
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift test
+      - name: Build and verify universal, Apple silicon and Intel DMGs
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            export BOREPATH_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          ./scripts/build-dmg.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Borepath-dmg
+          path: |
+            dist/Borepath-*.dmg
+            dist/Borepath-*.dmg.sha256
+          compression-level: 0
+          if-no-files-found: error
+      - name: Archive the signed bundle
+        run: ditto -c -k --keepParent dist/Borepath.app dist/Borepath.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/Borepath.zip
+          archive: false
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Borepath-dmg
+      - name: Verify all three downloads and publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          assets=()
+          for variant in universal arm64 x86_64; do
+            dmg="Borepath-$version-$variant.dmg"
+            sha256sum --check "$dmg.sha256"
+            assets+=("$dmg" "$dmg.sha256")
+          done
+          instructions="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md#install-on-macos"
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Borepath $version" --generate-notes \
+            --notes "Requires macOS 14 or later. Choose **arm64** for Apple silicon, **x86_64** for Intel, or **universal** for either. All builds use ad hoc signing and have no Apple notarization. [Installation and first launch]($instructions)"
