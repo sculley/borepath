@@ -133,8 +133,13 @@ final class ForwardingIntegrationTests: XCTestCase {
 
     private func freePort() throws -> UInt16 {
         try withLoopback(port: 0) { fd, address, size in
+            #if canImport(Darwin)
+            let bindResult = Darwin.bind(fd, address, size)
+            #else
+            let bindResult = Glibc.bind(fd, address, size)
+            #endif
             var length = size
-            guard bind(fd, address, size) == 0, getsockname(fd, address, &length) == 0 else {
+            guard bindResult == 0, getsockname(fd, address, &length) == 0 else {
                 throw POSIXError(.EADDRNOTAVAIL)
             }
             return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
