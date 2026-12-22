@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import BorepathCore
+@testable import BorepathCore
 #if canImport(Darwin)
 import Darwin
 #else
@@ -20,21 +20,16 @@ final class ForwardingIntegrationTests: XCTestCase {
         defer { try? files.removeItem(atPath: directory) }
 
         for key in ["host", "client"] {
-            let generator = Process()
-            generator.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
-            generator.arguments = ["-q", "-t", "ed25519", "-N", "", "-f", "\(directory)/\(key)"]
-            try generator.run()
-            generator.waitUntilExit()
-            guard generator.terminationStatus == 0 else { return XCTFail("Key generation failed.") }
+            _ = try keygen(["-q", "-t", "ed25519", "-N", "", "-f", "\(directory)/\(key)"])
         }
+        let fingerprint = try keygen(["-l", "-E", "sha256", "-f", "\(directory)/host.pub"])
+            .components(separatedBy: " ").first { $0.hasPrefix("SHA256:") }
+        let expected = try XCTUnwrap(fingerprint)
+        let knownHosts = "\(directory)/known_hosts"
 
         // Use sshd itself as the destination. Sessions are disabled, and only
         // the temporary key can open a forward to this one loopback endpoint.
         let port = try freePort()
-        let hostKey = try String(contentsOfFile: "\(directory)/host.pub", encoding: .utf8)
-        try "[127.0.0.1]:\(port) \(hostKey)".write(
-            toFile: "\(directory)/known_hosts", atomically: true, encoding: .utf8
-        )
         // sshd closes inherited descriptors at startup. Spawning it directly
         // keeps Linux Foundation's Process monitor free to reap the SSH client.
         let daemon = try startDaemon([
@@ -59,45 +54,89 @@ final class ForwardingIntegrationTests: XCTestCase {
 
         let local = try freePort()
         let tunnel = Tunnel(name: "Loopback", host: "127.0.0.1", sshPort: String(port),
-                            localPort: String(local), remotePort: String(port))
-        let options = [
-            "-F", "/dev/null", "-i", "\(directory)/client", "-o", "IdentitiesOnly=yes",
-            "-o", "IdentityAgent=none", "-o", "GlobalKnownHostsFile=/dev/null",
-            "-o", "UserKnownHostsFile=\(directory)/known_hosts"
-        ]
+                            localPort: String(local), remotePort: String(port), autoReconnect: true)
+        let config = "\(directory)/ssh_config"
+        try """
+        IdentityFile \(directory)/client
+        IdentitiesOnly yes
+        IdentityAgent none
+        GlobalKnownHostsFile /dev/null
+        UserKnownHostsFile \(knownHosts)
+        """.write(toFile: config, atomically: true, encoding: .utf8)
+        let options = ["-F", config]
+        let arguments = try options + tunnel.arguments()
+        await checkFirstUse(arguments, expected: expected, knownHosts: knownHosts)
+        XCTAssertTrue(try keygen(["-l", "-E", "sha256", "-f", knownHosts]).contains(expected))
+
         // Try to bind the port held by sshd. Even with successful authentication,
         // OpenSSH must exit before the session can publish a ready state.
         var conflict = tunnel
         conflict.localPort = String(port)
-        let blocked = SSHSession()
-        defer { blocked.shutdown() }
-        let refused = expectation(description: "Local port already in use")
-        blocked.start(arguments: try options + conflict.arguments()) { update in
-            XCTAssertNotEqual(update, .running)
-            if case let .failed(message) = update {
-                XCTAssertTrue(message.contains(String(port)), message)
-                refused.fulfill()
+        await checkFailure(try options + conflict.arguments(), containing: String(port))
+
+        // The wrapper supplies the same isolated configuration to every real SSH
+        // client and records its PID before exec so only this test's client is lost.
+        let client = URL(fileURLWithPath: "\(directory)/ssh")
+        let pidFile = "\(directory)/client.pids"
+        try """
+        #!/bin/sh
+        echo "$$" >> "\(pidFile)"
+        exec /usr/bin/ssh -F "\(config)" "$@"
+        """.write(to: client, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: client.path)
+        let store = TunnelStore(file: URL(fileURLWithPath: "\(directory)/tunnels.json")) {
+            SSHSession(executable: client, retryDelay: { _ in .milliseconds(50) })
+        }
+        defer { store.shutdown() }
+        try store.save(tunnel)
+        store.start(tunnel)
+
+        // Check forwarding on the same port after a drop and again after wake.
+        for attempt in 1...3 {
+            var clients: [pid_t] = []
+            for _ in 0..<400 {
+                if store.state(for: tunnel) == .running {
+                    clients = try String(contentsOfFile: pidFile, encoding: .utf8)
+                        .split(separator: "\n").compactMap { pid_t($0) }
+                    if clients.count >= attempt { break }
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            guard clients.count == attempt, store.state(for: tunnel) == .running else {
+                return XCTFail("Expected SSH client \(attempt) to be ready, got \(store.state(for: tunnel)).")
+            }
+            try checkBanner(port: local)
+            if attempt == 1 {
+                guard let clientPID = clients.first, clientPID > 1, kill(clientPID, SIGKILL) == 0 else {
+                    return XCTFail("Could not interrupt the test SSH client.")
+                }
+            } else if attempt == 2 {
+                store.prepareForSleep()
+                store.resumeAfterWake()
             }
         }
-        await fulfillment(of: [refused], timeout: 5)
-
-        let session = SSHSession()
-        defer { session.shutdown() }
-        let ready = expectation(description: "SSH listener ready")
-        let stopped = expectation(description: "SSH process stopped")
-        var state = SSHState.stopped
-        session.start(arguments: try options + tunnel.arguments()) {
-            state = $0
-            switch $0 {
-            case .running, .failed: ready.fulfill()
-            case .stopped: stopped.fulfill()
-            default: break
-            }
+        store.stop(tunnel)
+        for _ in 0..<120 where store.state(for: tunnel) != .stopped {
+            try await Task.sleep(for: .milliseconds(25))
         }
-        await fulfillment(of: [ready], timeout: 10)
-        guard state == .running else { return XCTFail("Unexpected SSH state \(state)") }
-
+        XCTAssertEqual(store.state(for: tunnel), .stopped)
         try withLoopback(port: local) { fd, address, size in
+            let result = connect(fd, address, size)
+            let error = errno
+            XCTAssertEqual(result, -1, "Listener remained open after stop.")
+            XCTAssertEqual(error, ECONNREFUSED)
+        }
+
+        // A different key for the same address must never trigger first-use approval.
+        let wrongKey = try String(contentsOfFile: "\(directory)/client.pub", encoding: .utf8)
+        let entry = "[127.0.0.1]:\(port) \(wrongKey)"
+        try entry.write(toFile: knownHosts, atomically: true, encoding: .utf8)
+        await checkFailure(arguments, containing: "host key")
+        XCTAssertEqual(try String(contentsOfFile: knownHosts, encoding: .utf8), entry)
+    }
+
+    private func checkBanner(port: UInt16) throws {
+        try withLoopback(port: port) { fd, address, size in
             guard connect(fd, address, size) == 0 else { return XCTFail("Forward did not open.") }
             var timeout = timeval(tv_sec: 3, tv_usec: 0)
             let length = socklen_t(MemoryLayout.size(ofValue: timeout))
@@ -108,15 +147,70 @@ final class ForwardingIntegrationTests: XCTestCase {
             XCTAssertEqual(recv(fd, &bytes, 8, Int32(MSG_WAITALL)), 8)
             XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "SSH-2.0-")
         }
-        session.stop()
-        await fulfillment(of: [stopped], timeout: 3)
-        XCTAssertEqual(state, .stopped)
-        try withLoopback(port: local) { fd, address, size in
-            let result = connect(fd, address, size)
-            let error = errno
-            XCTAssertEqual(result, -1, "Listener remained open after stop.")
-            XCTAssertEqual(error, ECONNREFUSED)
+    }
+
+    @MainActor
+    private func checkFirstUse(_ arguments: [String], expected: String, knownHosts: String) async {
+        for approve in [false, true] {
+            let session = SSHSession()
+            defer { session.shutdown() }
+            let prompt = expectation(description: "First-use host key prompt")
+            let resolved = expectation(description: approve ? "Connected" : "Cancelled")
+            var state = SSHState.stopped
+            session.start(arguments: arguments) { update in
+                state = update
+                switch update {
+                case .awaitingTrust: prompt.fulfill()
+                case .running, .failed: resolved.fulfill()
+                case .stopped where !approve: resolved.fulfill()
+                default: break
+                }
+            }
+            await fulfillment(of: [prompt], timeout: 5)
+            guard case let .awaitingTrust(key) = state else {
+                return XCTFail("Expected host key prompt, got \(state)")
+            }
+            guard key.host.contains("127.0.0.1"), key.fingerprint == expected else {
+                return XCTFail("Refusing unexpected host or fingerprint: \(key.host) \(key.fingerprint)")
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: knownHosts))
+            if approve { session.approve(key) } else { session.stop() }
+            await fulfillment(of: [resolved], timeout: 5)
+            XCTAssertEqual(state, approve ? .running : .stopped)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: knownHosts), approve)
         }
+    }
+
+    @MainActor
+    private func checkFailure(_ arguments: [String], containing diagnostic: String) async {
+        let session = SSHSession()
+        defer { session.shutdown() }
+        let ended = expectation(description: "SSH rejects connection")
+        session.start(arguments: arguments, autoReconnect: true) { state in
+            switch state {
+            case let .failed(message):
+                XCTAssertTrue(message.localizedCaseInsensitiveContains(diagnostic), message)
+                ended.fulfill()
+            case .running, .awaitingTrust:
+                XCTFail("Unexpected SSH state \(state)")
+                ended.fulfill()
+            default: break
+            }
+        }
+        await fulfillment(of: [ended], timeout: 5)
+    }
+
+    private func keygen(_ arguments: [String]) throws -> String {
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
+        tool.arguments = arguments
+        let output = Pipe()
+        tool.standardOutput = output
+        try tool.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        tool.waitUntilExit()
+        XCTAssertEqual(tool.terminationStatus, 0, "ssh-keygen failed")
+        return String(decoding: data, as: UTF8.self)
     }
 
     private func startDaemon(_ options: [String]) throws -> pid_t {

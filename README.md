@@ -74,22 +74,47 @@ Only the release job requests `contents: write` for the built-in `GITHUB_TOKEN`.
 
 ## Set up a tunnel
 
-1. Check that you can connect in Terminal. For a new server, verify its host key fingerprint with the server administrator before trusting it. Borepath requires a known host and noninteractive authentication, such as a key loaded in your SSH agent. It has no password prompt.
+1. Set up key-based SSH access, for example by loading your key into your SSH agent. Borepath uses your SSH config and doesn't prompt for passwords.
 2. Choose **New Tunnel** or press ⌘N. Enter a name and an SSH host or alias. Leave the user and SSH port blank to inherit your OpenSSH settings.
 3. Choose the local port and the destination as seen from the SSH server. Use `127.0.0.1` for a service on the SSH server itself.
-4. Choose **Add Tunnel**, then turn on the switch. Use the row’s **•••** menu to copy the local address. Stop the tunnel before editing or deleting it.
+4. Choose **Add Tunnel**, then turn on the switch. If Borepath asks you to trust a new SSH server, compare the SHA-256 fingerprint with one obtained independently from the server administrator. Choose **Trust & Connect** only if they match.
+5. Use the row’s **•••** menu to copy the local address. Stop the tunnel before editing or deleting it.
+
+While you verify the fingerprint, the switch stays on and the connection timeout pauses. **Cancel** turns the tunnel off without saving the key. **Trust & Connect** retries once with the approved fingerprint. OpenSSH normally saves it in `~/.ssh/known_hosts` so later connections can start without a prompt. If a saved key changes, Borepath stops the connection. Verify the change with the administrator before updating your known hosts.
 
 For example, to reach PostgreSQL through a server named `bastion`, enter `5433` as the local port, `db.internal` as the destination host, and `5432` as its port. Connect your database client to `127.0.0.1:5433`.
 
-The window fits up to six normal rows before scrolling. You can close it and use the menu bar to manage tunnels. Quitting Borepath stops the SSH processes. Saved tunnels start off on the next launch.
+### Keep Borepath in the menu bar
+
+Closing the window keeps your tunnels running. By default, Borepath stays in the Dock. To hide its Dock icon when you close the last window, open **Borepath → Settings…** (⌘,) and turn on **Hide Dock icon when the last window closes**. Borepath remembers this setting.
+
+Close the last window with the red button or ⌘W, or right-click the Dock icon and choose **Close to Menu Bar**. From the menu bar, you can toggle tunnels, choose **Open Borepath** to bring the window back, or open **Settings…**. Opening either window restores the Dock icon.
+
+**Quit Borepath** (⌘Q) stops all tunnels and exits the app.
+
+### Launch at login, auto-connect and auto-reconnect
+
+Open **Borepath → Settings…** (⌘,) or choose **Settings…** from the menu bar. These options work independently.
+
+- **Launch at login** starts Borepath in the menu bar when you log in to your Mac. The main window stays closed and the Dock icon stays hidden. Choose **Open Borepath** to show both. Opening the app yourself also brings up the window.
+- Under **Auto-connect**, select the tunnels to start whenever Borepath launches, including at login. You can also select **Connect automatically when Borepath starts** in the tunnel editor. Each tunnel starts with this option off, including tunnels saved by earlier versions. Changing it leaves any current connection alone.
+- Under **Auto-reconnect**, select the tunnels to restore after a dropped connection or when your Mac wakes. This is off by default and also available in the tunnel editor. You can enable it while a tunnel is running. A manually stopped tunnel stays off when your Mac wakes.
+
+Use the installed **Borepath.app** for launch at login. If macOS needs approval, choose **Open Login Items…** in Settings and allow Borepath. The login setting is unavailable with `swift run`.
+
+Test each tunnel once before enabling auto-connect. If a new host needs verification at login, Borepath waits quietly. Choose **Verify Host Key…** from the menu bar or the tunnel row to review its fingerprint. Automatic tunnels must use different local ports.
+
+With auto-reconnect on, the switch stays on and Borepath shows **Reconnecting…** after a drop or a temporary network error. Retries start after 2 seconds and back off to once a minute while your network or VPN recovers. Turn off the tunnel, choose **Stop All**, or disable auto-reconnect to cancel pending retries. Authentication failures, changed host keys and port conflicts need your attention before you retry.
+
+Retries pause during sleep. On wake, Borepath opens a fresh SSH connection for each running tunnel with auto-reconnect enabled and resumes pending retries. Apps using an existing connection through the tunnel may need to reconnect to the same local port.
 
 ### What the switch means
 
-Borepath starts a separate foreground `/usr/bin/ssh` process per tunnel. It binds its local forward to `127.0.0.1`. A fixed OpenSSH local command signals readiness after authentication and listener setup. An active tunnel means the local listener is ready. The destination is contacted when a client connects. If SSH exits, choose **Details** for its diagnostic and a retry button.
+Borepath starts a separate foreground `/usr/bin/ssh` process per tunnel. It binds its local forward to `127.0.0.1`. A fixed OpenSSH local command signals readiness after authentication and listener setup. An active tunnel means the local listener is ready. The destination is contacted when a client connects. If a connection fails, choose **Details** for its diagnostic and a retry button.
 
 SSH aliases, identity files and jump hosts come from your normal SSH configuration. Use a dedicated alias without additional forwarding directives if you want only the listed forward. OpenSSH also applies forwards configured for that host. See the [OpenSSH configuration reference](https://man.openbsd.org/ssh_config) for details.
 
-Profiles are saved in `~/Library/Application Support/Borepath/tunnels.json`. This file contains names, hosts, users and ports. Borepath never saves passwords or private keys.
+Profiles are saved in `~/Library/Application Support/Borepath/tunnels.json`. This file contains names, hosts, users, ports and connection preferences. Borepath never saves passwords or private keys.
 
 ## Designs
 
@@ -108,6 +133,10 @@ The SwiftUI app implements **Mountain Pass**. The other three layouts explore di
 
 Run `swift test` for validation, persistence and subprocess lifecycle tests. The core suite also runs on Linux with Swift 6 in Swift 5 language mode.
 
-On a machine with `/usr/sbin/sshd` that supports running a private daemon under the current user, run `BOREPATH_INTEGRATION=1 swift test` to include the loopback integration test. It generates temporary keys, disables shell sessions, and permits only a forward back to its own loopback endpoint. It checks that a conflicting bind fails, bytes traverse the tunnel, and the listener disappears after stopping.
+On a machine with `/usr/sbin/sshd` that supports running a private daemon under the current user, run `BOREPATH_INTEGRATION=1 swift test` to include the loopback integration test. It generates temporary keys, disables shell sessions, and permits only a forward back to its own loopback endpoint. It checks first-use approval, cancellation, changed-key rejection, port conflicts and listener cleanup. It also verifies that traffic flows on the same port after interrupting the SSH client and after simulating sleep and wake.
 
-On macOS, also check that the packaged app shows its Dock icon and both header appearances, that closing and reopening the window from the menu bar preserves a running connection, and that ⌘Q releases the local port.
+On macOS, check both header appearances and run a tunnel while testing the Dock setting. With it off, closing the window should leave the Dock icon visible. With it on, close Settings and the tunnel window in either order. The icon should disappear only after both close. Reopen each window from the menu bar and try **Close to Menu Bar** from the Dock. Check that the tunnel remains connected throughout, that ⌘Q releases the port and that the preference survives a relaunch.
+
+To verify login, enable **Launch at login** in the installed app and select one of two tunnels for **Auto-connect**. Quit Borepath, log out and back in, and check that it starts in the menu bar with only the selected tunnel connecting. Open and close the window to confirm that no tunnels restart. Turn off **Launch at login** and verify that the change appears in macOS Login Items.
+
+To verify wake behavior, enable **Auto-reconnect** for two tunnels, start both, and stop one. Put the Mac to sleep, then wake it. Confirm that the running tunnel accepts a new connection on its original port and the stopped tunnel stays off.

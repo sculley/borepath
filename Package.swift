@@ -5,7 +5,7 @@ let package = Package(
     name: "Borepath",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "BorepathCore"),
+        .target(name: "BorepathCore", resources: [.copy("host-key-askpass")]),
         .testTarget(name: "BorepathCoreTests", dependencies: ["BorepathCore"])
     ]
 )

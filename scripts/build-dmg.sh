@@ -40,6 +40,7 @@ for variant in universal arm64 x86_64; do
     app="$mountpoint/Borepath.app"
     [[ $(readlink "$mountpoint/Applications") == /Applications ]]
     [[ -x "$app/Contents/MacOS/Borepath" ]]
+    [[ -x "$app/Contents/Resources/host-key-askpass" ]]
     codesign --verify --strict "$app"
     architectures=$(lipo "$app/Contents/MacOS/Borepath" -archs)
     case "$variant:$architectures" in

@@ -16,8 +16,10 @@ final class TunnelTests: XCTestCase {
         XCTAssertEqual(Array(args.suffix(4)), ["-L", "127.0.0.1:5433:db.internal:5432", "--", "stage"])
         XCTAssertFalse(args.contains("-p"))
         XCTAssertFalse(args.contains("-l"))
-        for option in ["-N", "-T", "ExitOnForwardFailure=yes", "BatchMode=yes",
-                       "StrictHostKeyChecking=yes", "ControlPath=none", "ForkAfterAuthentication=no"] {
+        for option in ["-N", "-T", "ExitOnForwardFailure=yes", "BatchMode=no",
+                       "StrictHostKeyChecking=ask", "FingerprintHash=sha256",
+                       "PasswordAuthentication=no", "KbdInteractiveAuthentication=no",
+                       "NumberOfPasswordPrompts=0", "ControlPath=none", "ForkAfterAuthentication=no"] {
             XCTAssertTrue(args.contains(option), option)
         }
     }
@@ -59,6 +61,69 @@ final class TunnelTests: XCTestCase {
         draft = example
         draft.sshPort = "65536"
         XCTAssertThrowsError(try draft.arguments())
+    }
+
+    func testAutomaticConnectionsDefaultOffForNewAndExistingTunnels() throws {
+        XCTAssertFalse(Tunnel().autoConnect)
+        XCTAssertFalse(Tunnel().autoReconnect)
+        let legacy = """
+        {
+          "id": "\(example.id.uuidString)", "name": " PostgreSQL ", "host": "stage",
+          "user": "", "sshPort": "", "localPort": "05433",
+          "destination": "db.internal", "remotePort": "5432"
+        }
+        """
+        let decoded = try JSONDecoder().decode(Tunnel.self, from: Data(legacy.utf8))
+        XCTAssertEqual(decoded, example)
+
+        var oldProfile = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(legacy.utf8)) as? [String: Any])
+        oldProfile["autoConnect"] = true
+        let upgraded = try JSONDecoder().decode(Tunnel.self, from: JSONSerialization.data(withJSONObject: oldProfile))
+        XCTAssertTrue(upgraded.autoConnect)
+        XCTAssertFalse(upgraded.autoReconnect)
+    }
+
+    @MainActor
+    func testAutoReconnectPersistsIndependentlyOfAutoConnect() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = TunnelStore(file: url)
+        try store.save(example)
+        try store.setAutoReconnect(true, for: example)
+        let reconnectOnly = try XCTUnwrap(TunnelStore(file: url).tunnels.first)
+        XCTAssertTrue(reconnectOnly.autoReconnect)
+        XCTAssertFalse(reconnectOnly.autoConnect)
+        XCTAssertEqual(store.state(for: example), .stopped)
+
+        try store.setAutoConnect(true, for: example)
+        XCTAssertTrue(try XCTUnwrap(TunnelStore(file: url).tunnels.first).autoReconnect)
+        try store.setAutoReconnect(false, for: example)
+        let launchOnly = try XCTUnwrap(TunnelStore(file: url).tunnels.first)
+        XCTAssertTrue(launchOnly.autoConnect)
+        XCTAssertFalse(launchOnly.autoReconnect)
+        try store.delete(launchOnly)
+        XCTAssertThrowsError(try store.setAutoReconnect(true, for: launchOnly))
+    }
+
+    @MainActor
+    func testAutoConnectRequiresDistinctLocalPorts() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = TunnelStore(file: url)
+        var first = example
+        first.autoConnect = true
+        try store.save(first)
+        var other = Tunnel(name: "Other", host: "other", localPort: "5433", remotePort: "80")
+        try store.save(other)
+        XCTAssertThrowsError(try store.setAutoConnect(true, for: other))
+        other.autoConnect = true
+        XCTAssertThrowsError(try store.save(other))
+        XCTAssertFalse(try XCTUnwrap(TunnelStore(file: url).tunnels.last).autoConnect)
+        try store.setAutoConnect(false, for: first)
+        try store.setAutoConnect(true, for: other)
+        XCTAssertEqual(TunnelStore(file: url).tunnels.map(\.autoConnect), [false, true])
+        try store.delete(other)
+        XCTAssertThrowsError(try store.setAutoConnect(true, for: other))
     }
 
     @MainActor

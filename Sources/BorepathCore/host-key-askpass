@@ -1,0 +1,18 @@
+#!/bin/sh
+# OpenSSH sends the prompt as one argument and reads its answer from stdout.
+# Reject passwords, passphrases and all other confirmation requests.
+case "${1-}" in
+    "The authenticity of host '"*"(yes/no/[fingerprint])?"*) ;;
+    *) exit 1 ;;
+esac
+
+if [ -n "${BOREPATH_APPROVED_PROMPT-}" ]; then
+    [ "$1" = "$BOREPATH_APPROVED_PROMPT" ] || exit 1
+    # Let OpenSSH compare the fingerprint against the actual key on this connection.
+    printf '%s\n' "${BOREPATH_FINGERPRINT:?}"
+else
+    # Hand the question to the app via SSH's stderr and end this attempt.
+    # No socket stays open while the user verifies the fingerprint.
+    printf '\n%s%s%s\n' "${BOREPATH_PROMPT_MARKER:?}" "$1" "$BOREPATH_PROMPT_MARKER" >&2
+    exit 1
+fi

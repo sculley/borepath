@@ -4,12 +4,12 @@ import Observation
 extension SSHState {
     public var isBusy: Bool {
         switch self {
-        case .running, .starting, .stopping: true
+        case .running, .starting, .reconnecting, .awaitingTrust, .stopping: true
         case .stopped, .failed: false
         }
     }
 
-    public var canStop: Bool { self == .starting || self == .running }
+    public var canStop: Bool { isBusy && self != .stopping }
 }
 
 @MainActor @Observable
@@ -18,6 +18,8 @@ public final class TunnelStore {
     public private(set) var loadError: String?
     private var states: [UUID: SSHState] = [:]
     @ObservationIgnored private var sessions: [UUID: SSHSession] = [:]
+    @ObservationIgnored private var didStartAutomaticTunnels = false
+    @ObservationIgnored public var onHostKeyRequest: ((Tunnel, SSHHostKey) -> Void)?
     private let file: URL
     private let makeSession: () -> SSHSession
 
@@ -61,22 +63,54 @@ public final class TunnelStore {
 
     public func save(_ draft: Tunnel) throws {
         let tunnel = try draft.validated()
+        try validateAutoConnect(tunnel)
         var updated = tunnels
         if let index = updated.firstIndex(where: { $0.id == tunnel.id }) {
             updated[index] = tunnel
         } else {
             updated.append(tunnel)
         }
-        try commit(updated, changing: tunnel)
+        try commit(updated, resettingStateFor: tunnel)
+    }
+
+    public func setAutoConnect(_ enabled: Bool, for tunnel: Tunnel) throws {
+        try updatePreference(\.autoConnect, to: enabled, for: tunnel)
+    }
+
+    public func setAutoReconnect(_ enabled: Bool, for tunnel: Tunnel) throws {
+        try updatePreference(\.autoReconnect, to: enabled, for: tunnel)
+        sessions[tunnel.id]?.setAutoReconnect(enabled)
+    }
+
+    private func updatePreference(_ preference: WritableKeyPath<Tunnel, Bool>, to enabled: Bool,
+                                  for tunnel: Tunnel) throws {
+        guard let index = tunnels.firstIndex(where: { $0.id == tunnel.id }) else {
+            throw Tunnel.ValidationError("This tunnel is no longer saved.")
+        }
+        guard tunnels[index][keyPath: preference] != enabled else { return }
+        var updated = tunnels
+        updated[index][keyPath: preference] = enabled
+        try validateAutoConnect(updated[index])
+        try commit(updated, resettingStateFor: nil)
+    }
+
+    private func validateAutoConnect(_ tunnel: Tunnel) throws {
+        if tunnel.autoConnect, let other = tunnels.first(where: {
+            $0.id != tunnel.id && $0.autoConnect && $0.localPort == tunnel.localPort
+        }) {
+            throw Tunnel.ValidationError(
+                "“\(other.name)” already uses port \(tunnel.localPort) at startup. Choose another port or turn off automatic connection for one tunnel."
+            )
+        }
     }
 
     public func delete(_ tunnel: Tunnel) throws {
-        try commit(tunnels.filter { $0.id != tunnel.id }, changing: tunnel)
+        try commit(tunnels.filter { $0.id != tunnel.id }, resettingStateFor: tunnel)
     }
 
-    private func commit(_ updated: [Tunnel], changing tunnel: Tunnel) throws {
+    private func commit(_ updated: [Tunnel], resettingStateFor tunnel: Tunnel?) throws {
         if let loadError { throw Tunnel.ValidationError(loadError) }
-        guard !state(for: tunnel).isBusy else {
+        if let tunnel, state(for: tunnel).isBusy {
             throw Tunnel.ValidationError("Stop this tunnel before changing it.")
         }
         try FileManager.default.createDirectory(
@@ -88,12 +122,25 @@ public final class TunnelStore {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(updated).write(to: file, options: .atomic)
         tunnels = updated
-        states[tunnel.id] = nil
+        if let tunnel { states[tunnel.id] = nil }
+    }
+
+    public func startAutomaticTunnels(promptForHostKeys: Bool = true) {
+        guard !didStartAutomaticTunnels, loadError == nil else { return }
+        didStartAutomaticTunnels = true
+        for tunnel in tunnels where tunnel.autoConnect {
+            start(tunnel, promptForHostKey: promptForHostKeys)
+        }
     }
 
     public func start(_ tunnel: Tunnel) {
+        start(tunnel, promptForHostKey: true)
+    }
+
+    private func start(_ tunnel: Tunnel, promptForHostKey: Bool) {
         let id = tunnel.id
-        guard tunnels.contains(tunnel), sessions[id] == nil else { return }
+        // The menu may still hold a copy from before a preference changed in Settings.
+        guard sessions[id] == nil, let tunnel = tunnels.first(where: { $0.id == id }) else { return }
         if let other = tunnels.first(where: {
             $0.localPort == tunnel.localPort && state(for: $0).isBusy
         }) {
@@ -104,16 +151,32 @@ public final class TunnelStore {
             let arguments = try tunnel.arguments()
             let session = makeSession()
             sessions[id] = session
-            session.start(arguments: arguments) { [weak self] state in
+            session.start(arguments: arguments, autoReconnect: tunnel.autoReconnect) { [weak self] state in
                 self?.states[id] = state
                 if !state.isBusy { self?.sessions[id] = nil }
+                // Login launches can leave the decision pending in the menu bar.
+                if promptForHostKey, case let .awaitingTrust(key) = state {
+                    self?.onHostKeyRequest?(tunnel, key)
+                }
             }
         } catch {
             states[id] = .failed(error.localizedDescription)
         }
     }
 
+    public func approve(_ key: SSHHostKey, for tunnel: Tunnel) {
+        sessions[tunnel.id]?.approve(key)
+    }
+
     public func stop(_ tunnel: Tunnel) { sessions[tunnel.id]?.stop() }
+
+    public func prepareForSleep() {
+        for session in sessions.values { session.prepareForSleep() }
+    }
+
+    public func resumeAfterWake() {
+        for session in sessions.values { session.resumeAfterWake() }
+    }
 
     public func stopAll() {
         for session in Array(sessions.values) { session.stop() }

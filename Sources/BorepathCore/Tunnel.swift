@@ -14,11 +14,13 @@ public struct Tunnel: Codable, Identifiable, Equatable {
     public var localPort: String
     public var destination: String
     public var remotePort: String
+    public var autoConnect: Bool
+    public var autoReconnect: Bool
 
     public init(
         id: UUID = UUID(), name: String = "", host: String = "", user: String = "",
         sshPort: String = "", localPort: String = "", destination: String = "127.0.0.1",
-        remotePort: String = ""
+        remotePort: String = "", autoConnect: Bool = false, autoReconnect: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -28,6 +30,23 @@ public struct Tunnel: Codable, Identifiable, Equatable {
         self.localPort = localPort
         self.destination = destination
         self.remotePort = remotePort
+        self.autoConnect = autoConnect
+        self.autoReconnect = autoReconnect
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        host = try values.decode(String.self, forKey: .host)
+        user = try values.decode(String.self, forKey: .user)
+        sshPort = try values.decode(String.self, forKey: .sshPort)
+        localPort = try values.decode(String.self, forKey: .localPort)
+        destination = try values.decode(String.self, forKey: .destination)
+        remotePort = try values.decode(String.self, forKey: .remotePort)
+        // Older profiles opt in to each behavior independently.
+        autoConnect = try values.decodeIfPresent(Bool.self, forKey: .autoConnect) ?? false
+        autoReconnect = try values.decodeIfPresent(Bool.self, forKey: .autoReconnect) ?? false
     }
 
     public var localAddress: String { "127.0.0.1:\(localPort)" }
@@ -70,7 +89,10 @@ public struct Tunnel: Codable, Identifiable, Equatable {
         // Keep each session in its own foreground process, even for SSH aliases
         // configured to multiplex, background, or launch a remote command.
         for option in [
-            "BatchMode=yes", "StrictHostKeyChecking=yes", "ExitOnForwardFailure=yes",
+            // Only the host-key confirmation can be answered by Borepath's askpass helper.
+            "BatchMode=no", "StrictHostKeyChecking=ask", "FingerprintHash=sha256",
+            "PasswordAuthentication=no", "KbdInteractiveAuthentication=no",
+            "NumberOfPasswordPrompts=0", "ExitOnForwardFailure=yes",
             "ClearAllForwardings=no", "ControlMaster=no", "ControlPath=none", "ControlPersist=no",
             "ForkAfterAuthentication=no", "RemoteCommand=none", "ForwardAgent=no",
             "ForwardX11=no", "ConnectTimeout=12", "ServerAliveInterval=15",

@@ -31,6 +31,7 @@ cp Resources/Info.plist "$app/Contents/"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 cp Sources/Borepath/Art/*.png "$app/Contents/Resources/"
+install -m 755 Sources/BorepathCore/host-key-askpass "$app/Contents/Resources/"
 
 binaries=()
 for arch in "${architectures[@]}"; do

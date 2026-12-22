@@ -135,7 +135,17 @@ private struct TunnelRow: View {
                 HStack(spacing: 7) {
                     Text(tunnel.name).font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
-                    if state == .starting || state == .stopping {
+                    if case let .awaitingTrust(key) = state {
+                        Button("Verify Host Key…") { store.onHostKeyRequest?(tunnel, key) }
+                            .buttonStyle(.link)
+                            .controlSize(.small)
+                            .fixedSize()
+                    }
+                    if state == .reconnecting {
+                        Label("Reconnecting…", systemImage: "arrow.clockwise")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize()
+                    } else if state == .starting || state == .stopping {
                         ProgressView().controlSize(.mini)
                         Text(state == .starting ? "Connecting" : "Stopping")
                             .font(.caption).foregroundStyle(.secondary)
@@ -205,7 +215,7 @@ private struct TunnelRow: View {
                 }
                 .frame(height: 88)
                 if reason.localizedCaseInsensitiveContains("host key") {
-                    Text("Verify the server’s fingerprint in Terminal before trying again.")
+                    Text("Check the fingerprint with your server administrator before trying again. A changed key can mean you’re connecting to a different server.")
                 } else if reason.localizedCaseInsensitiveContains("permission denied") {
                     Text("Check your SSH user and load the key into your SSH agent.")
                 }

@@ -28,7 +28,7 @@ struct TunnelEditor: View {
                     field("User", "Default", $draft.user).frame(width: 108)
                     field("Port", "Default", $draft.sshPort).frame(width: 74)
                 }
-                Text("Uses your SSH config and keys. Verify new hosts in Terminal first.")
+                Text("Uses your SSH config and keys. You’ll verify new hosts on first use.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 7) {
@@ -43,6 +43,12 @@ struct TunnelEditor: View {
                 Text("Use 127.0.0.1 for a service running on the SSH server itself.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            VStack(alignment: .leading, spacing: 7) {
+                Toggle("Connect automatically when Borepath starts", isOn: $draft.autoConnect)
+                Toggle("Auto-reconnect after a drop or when this Mac wakes", isOn: $draft.autoReconnect)
+            }
+            .toggleStyle(.checkbox)
+            .controlSize(.regular)
             if let error {
                 Label(error, systemImage: "exclamationmark.circle.fill")
                     .foregroundStyle(.red)
